@@ -23,6 +23,7 @@ h3{margin:14px 0 6px;font-size:12px;text-transform:uppercase;color:var(--muted)}
 .figur.an{outline:1px solid var(--accent)}
 .punkt{width:12px;height:12px;border-radius:50%;flex:none}
 .klein{color:var(--muted);font-size:12px}
+summary{margin:14px 0 6px;font-size:12px;text-transform:uppercase;color:var(--muted);cursor:pointer}
 .spieler .dm,.dmonly-off{display:none!important}
 #vorbereitung{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px;background:#5a4317;border-bottom:2px solid var(--accent)}
 #vorbereitung[hidden]{display:none}
@@ -55,9 +56,15 @@ h3{margin:14px 0 6px;font-size:12px;text-transform:uppercase;color:var(--muted)}
     <div class="zeile klein" id="info"></div>
     <h3>Figuren</h3>
     <div id="liste"></div>
-    <div class="zeile dm"><button data-neu="held">+ Charakter</button><button data-neu="gegner">+ Gegner</button><button data-neu="nsc">+ NSC</button></div>
+    <div class="zeile dm"><select data-neu="held" aria-label="Charakter hinzufügen"></select><select data-neu="gegner" aria-label="Gegner hinzufügen"></select><select data-neu="nsc" aria-label="NSC hinzufügen"></select></div>
     <div id="detail"></div>
     <div class="dm">
+      <details>
+        <summary>Vorlagen verwalten</summary>
+        <div class="zeile"><button data-vorlage="held">+ Charakter-Vorlage</button><button data-vorlage="gegner">+ Gegner-Vorlage</button><button data-vorlage="nsc">+ NSC-Vorlage</button></div>
+        <div id="vliste"></div>
+        <div id="vform"></div>
+      </details>
       <h3>Karte</h3>
       <div class="zeile">Breite <input id="gw" type="number" min="5" max="80"> Höhe <input id="gh" type="number" min="5" max="80"></div>
       <div class="zeile"><span class="klein">Kartenbild</span><input id="bild" type="file" accept="image/*"><button id="bildWeg">Bild entfernen</button></div>
@@ -138,7 +145,7 @@ const live=()=>voll.szenen.find(s=>s.id===voll.aktiv)||voll.szenen[0];          
 const aktuell=()=>voll.szenen.find(s=>s.id===voll.bearbeiten)||live();           // sieht der DM
 
 // Charaktere sind auf allen Karten dieselben Personen: Werte gleich halten, Position bleibt je Karte
-const GEMEINSAM=['name','farbe','hp','max','rk','tempo','angriffe','groesse','besitzer'];
+const GEMEINSAM=['name','farbe','hp','max','rk','tempo','angriffe','groesse','besitzer','vorlage'];
 function angleichen(f){
   if(f.typ!=='held')return;
   for(const s of voll.szenen)for(const h of s.figuren)if(h!==f&&h.id===f.id){
@@ -296,7 +303,7 @@ function zeichne(){
     g.beginPath();g.arc(cx,cy,r-3,0,7);g.fillStyle=t.farbe;g.fill();
     g.lineWidth=t.id===auswahl?4:2;g.strokeStyle=t.id===auswahl?'#ffd76a':t.typ==='gegner'?'#5a0d0d':'#fff';g.stroke();
     g.fillStyle='#fff';g.textAlign='center';g.textBaseline='middle';g.font='bold '+Math.round(r*.8)+'px system-ui';
-    g.strokeStyle='#000';g.lineWidth=3;const kurz=t.name.slice(0,2);g.strokeText(kurz,cx,cy);g.fillText(kurz,cx,cy);
+    g.strokeStyle='#000';g.lineWidth=3;const nr=/\s(\d+)$/.exec(t.name), kurz=nr?t.name[0]+nr[1]:t.name.slice(0,2);g.strokeText(kurz,cx,cy);g.fillText(kurz,cx,cy);
     if(t.hp!==undefined&&t.max){g.fillStyle='#000';g.fillRect(p.x*Z+4,(p.y+t.groesse)*Z-7,t.groesse*Z-8,4);g.fillStyle=t.hp>t.max/2?'#5c5':t.hp>t.max/4?'#db3':'#d44';g.fillRect(p.x*Z+4,(p.y+t.groesse)*Z-7,(t.groesse*Z-8)*klemm(t.hp/t.max,0,1),4)}
     g.globalAlpha=1;
   }
@@ -318,6 +325,7 @@ function alles(){
     if(document.activeElement!==$('gw'))$('gw').value=S.w;
     if(document.activeElement!==$('gh'))$('gh').value=S.h;
     $('diag').checked=!!voll.diag;$('kreise').checked=kreise();$('zustand').checked=!!voll.zustand;
+    vorlagenAnzeigen();
   }
   const betroffen=new Set();for(const id in S.wirkungen)schablone(S.wirkungen[id]).forEach(k=>betroffen.add(k));
   const getroffen=S.figuren.filter(f=>belegt(f,(x,y)=>betroffen.has(x+','+y))).map(f=>f.name);
@@ -334,13 +342,83 @@ function alles(){
   if(!($('detail').contains(document.activeElement)&&document.activeElement.tagName==='INPUT'&&$('detail').dataset.id===auswahl))detail();
   zeichne();
 }
+const ART={held:'Charakter',gegner:'Gegner',nsc:'NSC'};
+const FARBE={held:'#2f6fd0',gegner:'#b3322c',nsc:'#3c8d55'};
+const STANDARD={groesse:1,max:10,rk:12,tempo:30,angriffe:[{name:'Nahkampf',ft:5}]};
+const kopie=o=>JSON.parse(JSON.stringify(o));
+const werte=q=>kopie({farbe:q.farbe,max:q.max,rk:q.rk,tempo:q.tempo,groesse:q.groesse,angriffe:q.angriffe});
+const stamm=name=>name.replace(/\s+\d+$/,'');
+const sortiert=typ=>voll.vorlagen.filter(v=>v.typ===typ).sort((a,b)=>a.name.localeCompare(b.name,'de',{numeric:true,sensitivity:'base'}));
+// erster freier Name: "Goblin", "Goblin 2", … bzw. bei neuen Figuren "Gegner 1", "Gegner 2", …
+function freiName(sz,basis,abEins){const namen=new Set(sz.figuren.map(f=>f.name));if(!abEins&&!namen.has(basis))return basis;let n=abEins?1:2;while(namen.has(basis+' '+n))n++;return basis+' '+n}
+// erstes freies Feld, bevorzugt ab der angegebenen Zeile
+function platz(sz,gr,ab=0){
+  const wand=(x,y)=>{for(let i=0;i<gr;i++)for(let j=0;j<gr;j++)if(sz.gelaende[(x+i)+','+(y+j)]==='wand')return true;return false};
+  for(let k=0;k<sz.h;k++){const y=(ab+k)%sz.h;if(y+gr>sz.h)continue;
+    for(let x=0;x+gr<=sz.w;x++)if(!wand(x,y)&&!sz.figuren.some(f=>x<f.x+f.groesse&&x+gr>f.x&&y<f.y+f.groesse&&y+gr>f.y))return{x,y}}
+  return{x:0,y:0};
+}
+function neueFigur(typ,vorlageId){
+  const sz=aktuell(), v=voll.vorlagen.find(x=>x.id===vorlageId&&x.typ===typ), ab={held:1,gegner:4,nsc:7}[typ];
+  // Charakter-Vorlage: gibt es diese Person schon auf einer anderen Karte, kommt sie mit ihrem Stand herüber
+  const da=v&&typ==='held'&&voll.szenen.flatMap(x=>x.figuren).find(f=>f.typ==='held'&&f.vorlage===v.id&&!sz.figuren.some(h=>h.id===f.id));
+  let f;
+  if(da)f={...kopie(da),...platz(sz,da.groesse,ab)};
+  else{
+    const w=werte(v||{...STANDARD,farbe:FARBE[typ]});
+    f={id:zufall(),typ,name:v?freiName(sz,v.name):freiName(sz,ART[typ]==='Charakter'?'Held':ART[typ],true),...w,hp:w.max,...platz(sz,w.groesse,ab),besitzer:null,versteckt:typ==='gegner',vorlage:v?v.id:null};
+  }
+  sz.figuren.push(f);auswahl=f.id;reichweite=null;geaendert();
+}
+function alsVorlage(f){
+  const n=(prompt('Name der Vorlage',stamm(f.name))||'').trim();if(!n)return;
+  const alt=voll.vorlagen.find(v=>v.typ===f.typ&&v.name.toLowerCase()===n.toLowerCase());
+  if(alt&&!confirm('Die Vorlage "'+alt.name+'" gibt es schon. Ersetzen?'))return;
+  const v={id:alt?alt.id:zufall(),typ:f.typ,name:n,...werte(f)};
+  if(alt)Object.assign(alt,v);else voll.vorlagen.push(v);
+  if(f.typ==='held'){f.vorlage=v.id;angleichen(f)}
+  geaendert();status('Vorlage gespeichert: '+n);
+}
+// Eingabefelder für die Werte, gemeinsam für Figuren und Vorlagen
+function werteFelder(o,setzeSofort){
+  // Erst speichern, wenn der Cursor im nächsten Feld angekommen ist, und ihn nach dem Neuaufbau dorthin zurücksetzen
+  const setze=(k,wert)=>{const box=$(voll.vorlagen.includes(o)?'vform':'detail');
+    setTimeout(()=>{const akt=document.activeElement, merk=box.contains(akt)?akt.dataset.feld:null;
+      if(merk)akt.blur();setzeSofort(k,wert);if(merk)box.querySelector('[data-feld="'+merk+'"]')?.focus()})};
+  const feld=(label,k,typ,min,max)=>el('div',{className:'zeile'},el('span',{className:'klein',textContent:label}),
+    el('input',{type:typ,value:o[k],'data-feld':k,onchange:e=>{if(k==='name'&&!e.target.value.trim()){e.target.value=o.name;return}setze(k,typ==='number'?klemm(Math.round(+e.target.value||0),min,max):e.target.value.trim())}}));
+  return [feld('Name','name','text'),feld('Farbe','farbe','color'),feld('Max. TP','max','number',1,9999),feld('RK','rk','number',0,40),
+    feld('Bewegung (Fuß)','tempo','number',0,200),feld('Größe in Feldern','groesse','number',1,4),
+    el('div',{className:'zeile'},el('span',{className:'klein',textContent:'Angriffe: Name:Fuß, mit Komma getrennt'}),
+      el('input',{value:o.angriffe.map(a=>a.name+':'+a.ft).join(', '),style:'width:100%','data-feld':'angriffe',onchange:e=>setze('angriffe',e.target.value.split(',').map(t=>{const [n,ft]=t.split(':');return{name:(n||'').trim(),ft:parseInt(ft)||5}}).filter(a=>a.name))}))];
+}
+let vorlageOffen=null;
+function vorlagenAnzeigen(){
+  for(const sel of document.querySelectorAll('[data-neu]')){
+    const typ=sel.dataset.neu, liste=sortiert(typ), sig=JSON.stringify(liste.map(v=>[v.id,v.name]));
+    if(sel.dataset.sig===sig)continue;  // ein offenes Menü nicht neu aufbauen
+    sel.dataset.sig=sig;
+    sel.replaceChildren(el('option',{value:'',textContent:'+ '+ART[typ],hidden:true,selected:true}),
+      el('option',{value:'neu',textContent:'Neuer '+ART[typ]}),
+      ...liste.map(v=>el('option',{value:v.id,textContent:v.name})));
+  }
+  $('vliste').replaceChildren(...['held','gegner','nsc'].flatMap(sortiert).map(v=>el('div',{className:'figur'+(v.id===vorlageOffen?' an':''),onclick:()=>{vorlageOffen=vorlageOffen===v.id?null:v.id;alles()}},
+    el('span',{className:'punkt',style:'background:'+(/^#[0-9a-f]{6}$/i.test(v.farbe)?v.farbe:'#888')}),
+    el('span',{textContent:v.name}),el('span',{className:'klein',textContent:ART[v.typ]}))));
+  const box=$('vform'), v=voll.vorlagen.find(x=>x.id===vorlageOffen);
+  if(v&&box.dataset.id===v.id&&box.contains(document.activeElement)&&document.activeElement.tagName==='INPUT')return;
+  box.replaceChildren();box.dataset.id=v?v.id:'';
+  if(!v)return;
+  box.append(...werteFelder(v,(k,wert)=>{v[k]=wert;geaendert()}),el('div',{className:'zeile'},
+    el('button',{textContent:'Fertig',onclick:()=>{vorlageOffen=null;alles()}}),
+    el('button',{textContent:'Vorlage löschen',onclick:()=>{if(!confirm('Vorlage "'+v.name+'" löschen? Figuren auf den Karten bleiben.'))return;voll.vorlagen=voll.vorlagen.filter(x=>x!==v);vorlageOffen=null;geaendert()}})));
+}
+
 function detail(){
   const box=$('detail'), f=figur(auswahl);box.replaceChildren();box.dataset.id=auswahl||'';
   if(!f)return;
   const meins=DM||(f.typ==='held'&&f.besitzer===ich);
   const setze=(k,v)=>{f[k]=v;if(k==='max')f.hp=Math.min(f.hp,v);angleichen(f);geaendert()};
-  const feld=(label,k,typ,min,max)=>el('div',{className:'zeile'},el('span',{className:'klein',textContent:label}),
-    el('input',{type:typ,value:f[k],onchange:e=>setze(k,typ==='number'?klemm(Math.round(+e.target.value||0),min,max):e.target.value)}));
   box.append(el('h3',{textContent:f.name}));
   if(!DM&&f.typ==='held'&&!f.besitzer)box.append(el('button',{textContent:'Das ist mein Charakter',onclick:()=>tu({art:'nimm',id:f.id})}));
   if(f.hp!==undefined&&meins){
@@ -354,13 +432,11 @@ function detail(){
     ...f.angriffe.map((a,i)=>rw(a.name+' '+a.ft+' ft',{art:'angriff',i})),
     el('button',{textContent:'Ausblenden',onclick:()=>{reichweite=null;alles()}})));
   if(!DM)return;
-  box.append(feld('Name','name','text'),feld('Farbe','farbe','color'),feld('Max. TP','max','number',1,9999),feld('RK','rk','number',0,40),
-    feld('Bewegung (Fuß)','tempo','number',0,200),feld('Größe in Feldern','groesse','number',1,4),
-    el('div',{className:'zeile'},el('span',{className:'klein',textContent:'Angriffe: Name:Fuß, mit Komma getrennt'}),
-      el('input',{value:f.angriffe.map(a=>a.name+':'+a.ft).join(', '),style:'width:100%',onchange:e=>setze('angriffe',e.target.value.split(',').map(t=>{const [n,ft]=t.split(':');return{name:(n||'').trim(),ft:parseInt(ft)||5}}).filter(a=>a.name))})),
+  box.append(...werteFelder(f,setze),
     el('div',{className:'zeile'},
       el('button',{textContent:f.versteckt?'Für Spieler zeigen':'Vor Spielern verstecken',onclick:()=>setze('versteckt',!f.versteckt)}),
-      el('button',{textContent:'Kopieren',onclick:()=>{aktuell().figuren.push({...JSON.parse(JSON.stringify(f)),id:zufall(),name:f.name+' 2',x:Math.min(f.x+f.groesse,S.w-f.groesse),besitzer:null});geaendert()}}),
+      el('button',{textContent:'Kopieren',onclick:()=>{const sz=aktuell();sz.figuren.push({...kopie(f),id:zufall(),name:freiName(sz,stamm(f.name)),...platz(sz,f.groesse,f.y),besitzer:null,vorlage:f.typ==='held'?null:f.vorlage});geaendert()}}),
+      el('button',{textContent:'Als Vorlage speichern',onclick:()=>alsVorlage(f)}),
       f.besitzer?el('button',{textContent:'Spieler lösen',onclick:()=>setze('besitzer',null)}):null,
       el('button',{textContent:'Entfernen',onclick:()=>{const s=aktuell();s.figuren=s.figuren.filter(x=>x!==f);auswahl=null;geaendert()}})));
 }
@@ -425,10 +501,10 @@ function dmStart(){
   $('einladen').onclick=()=>{const u=location.origin+location.pathname+'?raum='+voll.raum;
     if(location.protocol==='file:')alert('Die Datei muss erst online liegen (z. B. GitHub Pages), sonst funktioniert der Link bei deinen Spielern nicht.');
     navigator.clipboard.writeText(u).then(()=>status('Link kopiert'),()=>prompt('Link kopieren:',u))};
-  document.querySelectorAll('[data-neu]').forEach(b=>b.onclick=()=>{const typ=b.dataset.neu,s=aktuell(),n=s.figuren.filter(f=>f.typ===typ).length+1;
-    const f={id:zufall(),typ,name:{held:'Held ',gegner:'Gegner ',nsc:'NSC '}[typ]+n,farbe:{held:'#2f6fd0',gegner:'#b3322c',nsc:'#3c8d55'}[typ],x:(n-1)%s.w,y:{held:1,gegner:4,nsc:7}[typ],groesse:1,hp:10,max:10,rk:12,tempo:30,angriffe:[{name:'Nahkampf',ft:5}],besitzer:null,versteckt:typ==='gegner'};
-    // neue Figuren starten mit vollen TP; Gegner starten versteckt
-    s.figuren.push(f);auswahl=f.id;reichweite=null;geaendert()});
+  document.querySelectorAll('[data-neu]').forEach(sel=>sel.onchange=()=>{const wahl=sel.value;sel.value='';sel.blur();if(wahl)neueFigur(sel.dataset.neu,wahl)});
+  document.querySelectorAll('[data-vorlage]').forEach(b=>b.onclick=()=>{const typ=b.dataset.vorlage;
+    const v={id:zufall(),typ,name:'Neue Vorlage',...werte({...STANDARD,farbe:FARBE[typ]})};
+    voll.vorlagen.push(v);vorlageOffen=v.id;geaendert()});
   const groesse=()=>{const s=aktuell();s.w=klemm(Math.round(+$('gw').value)||24,5,80);s.h=klemm(Math.round(+$('gh').value)||18,5,80);
     for(const f of s.figuren){f.x=klemm(f.x,0,s.w-f.groesse);f.y=klemm(f.y,0,s.h-f.groesse)}geaendert()};
   $('gw').onchange=$('gh').onchange=groesse;
@@ -445,7 +521,7 @@ function dmStart(){
   $('export').onclick=()=>{const b={};for(const s of voll.szenen)if(s.bild&&bilder[s.bild])b[s.bild]=bilder[s.bild].data;
     const a=el('a',{href:URL.createObjectURL(new Blob([JSON.stringify({voll,bilder:b})],{type:'application/json'})),download:'kampagne.json'});a.click()};
   $('import').onchange=async e=>{try{const d=JSON.parse(await e.target.files[0].text());if(!d.voll.szenen.length)throw 0;
-      for(const id in d.bilder)setzeBild(id,d.bilder[id]);voll={...d.voll,raum:voll.raum};auswahl=null;geaendert()}catch(x){alert('Diese Datei ist keine gültige Sicherung.')}e.target.value=''};
+      for(const id in d.bilder)setzeBild(id,d.bilder[id]);voll={vorlagen:[],...d.voll,raum:voll.raum};vorlageOffen=null;auswahl=null;geaendert()}catch(x){alert('Diese Datei ist keine gültige Sicherung.')}e.target.value=''};
 }
 
 (async()=>{
@@ -453,7 +529,7 @@ function dmStart(){
   if(DM){
     voll=await laden();
     if(!voll){const s=neueSzene('Erstes Szenario');voll={raum:zufall()+zufall(),szenen:[s],aktiv:s.id,diag:false,kreise:true,zustand:true}}
-    S=aktuell();dmStart();speichern();alles();
+    voll.vorlagen??=[];S=aktuell();dmStart();speichern();alles();
   }
   start();
 })();
