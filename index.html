@@ -16,7 +16,7 @@ aside{width:320px;overflow:auto;padding:10px;background:var(--panel);border-left
 @media(max-width:700px){main{flex-direction:column}aside{width:auto;height:45vh;border-left:0;border-top:1px solid var(--line)}}
 button,input,select{font:inherit;color:var(--text);background:#1c1f26;border:1px solid var(--line);border-radius:5px;padding:5px 8px}
 button{cursor:pointer}button.an{background:var(--accent);color:#1c1f26;border-color:var(--accent)}
-input[type=number]{width:70px}
+input[type=number],input.zahl{width:70px}
 h3{margin:14px 0 6px;font-size:12px;text-transform:uppercase;color:var(--muted)}
 .zeile{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:5px 0}
 .figur{display:flex;gap:6px;align-items:center;padding:5px;border-radius:5px;cursor:pointer}
@@ -51,7 +51,7 @@ summary{margin:14px 0 6px;font-size:12px;text-transform:uppercase;color:var(--mu
     <h3>Werkzeug</h3>
     <div class="zeile" id="werkzeuge"></div>
     <div class="zeile" id="schablone">
-      <span class="klein">Größe in Fuß</span><input id="fuss" type="number" value="20" min="5" step="5">
+      <span class="klein">Größe in Metern</span><input id="fuss" class="zahl" inputmode="decimal" value="6">
       <button id="wirkWeg">Meine Schablone entfernen</button>
     </div>
     <div class="zeile klein" id="info"></div>
@@ -70,7 +70,7 @@ summary{margin:14px 0 6px;font-size:12px;text-transform:uppercase;color:var(--mu
       <div class="zeile">Breite <input id="gw" type="number" min="5" max="80"> Höhe <input id="gh" type="number" min="5" max="80"></div>
       <div class="zeile"><span class="klein">Kartenbild</span><input id="bild" type="file" accept="image/*"><button id="bildWeg">Bild entfernen</button></div>
       <div class="zeile"><label><input type="checkbox" id="kreise"> Echte Kreise und runde Kegel</label></div>
-      <div class="zeile"><label><input type="checkbox" id="diag"> Diagonalen abwechselnd 5/10 Fuß</label></div>
+      <div class="zeile"><label><input type="checkbox" id="diag"> Diagonalen abwechselnd 1,5/3 m</label></div>
       <div class="zeile"><label><input type="checkbox" id="zustand"> Spieler sehen groben Zustand der Gegner</label></div>
       <h3>Sicherung</h3>
       <div class="zeile"><button id="export">Als Datei speichern</button><label class="klein">Laden <input id="import" type="file" accept=".json"></label></div>
@@ -220,6 +220,11 @@ function verbinde(){
 /* ---------- Regeln ---------- */
 const klemm=(v,a,b)=>Math.max(a,Math.min(b,v));
 const felder=ft=>Math.floor(ft/5);
+// Anzeige und Eingabe in Metern (5 Fuß = 1,5 m); gespeichert wird weiter in Fuß, damit alte Kampagnen gültig bleiben
+const zahl=ft=>(ft*3/10).toLocaleString('de-DE',{maximumFractionDigits:1,useGrouping:false});
+const meter=ft=>zahl(ft)+' m';
+// Komma oder Punkt; gerundet auf 1,5-m-Schritte; null bei Unsinn
+const liesMeter=t=>{const m=parseFloat(String(t).replace(',','.'));return Number.isFinite(m)?Math.round(m/1.5)*5:null};
 const diag=()=>!!(DM?voll.diag:S.diag);
 const kreise=()=>(DM?voll.kreise:S.kreise)!==false;
 function abstandFelder(dx,dy){dx=Math.abs(dx);dy=Math.abs(dy);return Math.max(dx,dy)+(diag()?Math.floor(Math.min(dx,dy)/2):0)}
@@ -314,7 +319,7 @@ function zeichne(){
     g.globalAlpha=1;
   }
   if(lineal){g.strokeStyle='#ffd76a';g.lineWidth=3;g.beginPath();g.moveTo((lineal.x+.5)*Z,(lineal.y+.5)*Z);g.lineTo((lineal.bx+.5)*Z,(lineal.by+.5)*Z);g.stroke();
-    const lx=lineal.bx-lineal.x,ly=lineal.by-lineal.y,t=(kreise()?Math.round(Math.hypot(lx,ly)):abstandFelder(lx,ly))*5+' Fuß';g.font='bold 18px system-ui';g.textAlign='left';g.lineWidth=4;g.strokeStyle='#000';g.strokeText(t,(lineal.bx+1)*Z,(lineal.by+.5)*Z);g.fillStyle='#fff';g.fillText(t,(lineal.bx+1)*Z,(lineal.by+.5)*Z)}
+    const lx=lineal.bx-lineal.x,ly=lineal.by-lineal.y,t=meter((kreise()?Math.round(Math.hypot(lx,ly)):abstandFelder(lx,ly))*5);g.font='bold 18px system-ui';g.textAlign='left';g.lineWidth=4;g.strokeStyle='#000';g.strokeText(t,(lineal.bx+1)*Z,(lineal.by+.5)*Z);g.fillStyle='#fff';g.fillText(t,(lineal.bx+1)*Z,(lineal.by+.5)*Z)}
 }
 
 /* ---------- Seitenleiste ---------- */
@@ -425,8 +430,8 @@ function faehigkeiten(o){
   return el('div',{},
     ...o.angriffe.map((a,i)=>el('div',{className:'zeile faehigkeit'},
       el('input',{value:a.name,maxLength:40,'data-feld':'an'+i,'aria-label':'Name der Fähigkeit',onchange:e=>{const n=e.target.value.trim();if(n)aendere(i,'name',n);else e.target.value=ziel().angriffe[i].name}}),
-      el('input',{type:'number',value:a.ft,min:5,step:5,'data-feld':'af'+i,'aria-label':'Reichweite in Fuß',onchange:e=>{const w=klemm(Math.round(+e.target.value)||5,5,1000);e.target.value=w;aendere(i,'ft',w)}}),
-      el('span',{className:'klein',textContent:'Fuß'}),
+      el('input',{value:zahl(a.ft),className:'zahl',inputMode:'decimal','data-feld':'af'+i,'aria-label':'Reichweite in Metern',onchange:e=>{const ft=liesMeter(e.target.value);if(ft===null){e.target.value=zahl(ziel().angriffe[i].ft);return}const w=klemm(ft,5,1000);e.target.value=zahl(w);aendere(i,'ft',w)}}),
+      el('span',{className:'klein',textContent:'m'}),
       el('button',{textContent:'✕',title:'Entfernen',onclick:()=>{reichweite=null;speichere(ziel().angriffe.filter((x,j)=>j!==i))}}))),
     el('button',{textContent:'+ Fähigkeit',onclick:()=>{const n=ziel().angriffe.length;if(n>=40)return;
       speichere([...ziel().angriffe,{name:'Neue Fähigkeit',ft:5}]);
@@ -440,9 +445,10 @@ function werteFelder(o,setzeSofort){
     setTimeout(()=>{const akt=document.activeElement, merk=box.contains(akt)?akt.dataset.feld:null;
       if(merk)akt.blur();setzeSofort(k,wert);if(merk)box.querySelector('[data-feld="'+merk+'"]')?.focus()})};
   const feld=(label,k,typ,min,max)=>el('div',{className:'zeile'},el('span',{className:'klein',textContent:label}),
+    typ==='meter'?el('input',{value:zahl(o[k]),className:'zahl',inputMode:'decimal','data-feld':k,onchange:e=>{const ft=liesMeter(e.target.value);if(ft===null){e.target.value=zahl(o[k]);return}const w=klemm(ft,min,max);e.target.value=zahl(w);setze(k,w)}}):
     el('input',{type:typ,value:o[k],'data-feld':k,onchange:e=>{if(k==='name'&&!e.target.value.trim()){e.target.value=o.name;return}setze(k,typ==='number'?klemm(Math.round(+e.target.value||0),min,max):e.target.value.trim())}}));
   return [feld('Name','name','text'),feld('Farbe','farbe','color'),feld('Max. TP','max','number',1,9999),feld('RK','rk','number',0,40),
-    feld('Bewegung (Fuß)','tempo','number',0,200),feld('Größe in Feldern','groesse','number',1,4),
+    feld('Bewegung (m)','tempo','meter',0,200),feld('Größe in Feldern','groesse','number',1,4),
     el('h3',{textContent:'Fähigkeiten und Zauber'}),faehigkeiten(o)];
 }
 let vorlageOffen=null;
@@ -484,8 +490,8 @@ function detail(){
       el('button',{textContent:'Heilen',onclick:()=>tu({art:'hp',id:f.id,hp:f.hp+Math.abs(+n.value)})})));
   }
   const rw=(label,r)=>el('button',{textContent:label,className:reichweite&&reichweite.art===r.art&&reichweite.i===r.i?'an':'',onclick:()=>{reichweite=r;alles()}});
-  if(f.angriffe)box.append(el('div',{className:'zeile'},rw('Bewegung '+f.tempo+' ft',{art:'bewegung'}),
-    ...f.angriffe.map((a,i)=>rw(a.name+' '+a.ft+' ft',{art:'angriff',i})),
+  if(f.angriffe)box.append(el('div',{className:'zeile'},rw('Bewegung '+meter(f.tempo),{art:'bewegung'}),
+    ...f.angriffe.map((a,i)=>rw(a.name+' '+meter(a.ft),{art:'angriff',i})),
     el('button',{textContent:'Ausblenden',onclick:()=>{reichweite=null;alles()}})));
   if(!DM){
     if(meins)box.append(el('h3',{textContent:'Meine Fähigkeiten und Zauber'}),faehigkeiten(f));
@@ -512,7 +518,7 @@ cv.onpointerdown=e=>{
   else if(werkzeug==='lineal'){maus='lineal';lineal={x,y,bx:x,by:y};zeichne()}
   else if(istSchablone()){
     // Ursprung rastet auf Gitterpunkten und Seitenmitten ein; Ziehen bestimmt die Richtung
-    maus={form:werkzeug,x:Math.round(px*2)/2,y:Math.round(py*2)/2,r:0,ft:klemm(+$('fuss').value||20,5,500),szene:S.id};
+    maus={form:werkzeug,x:Math.round(px*2)/2,y:Math.round(py*2)/2,r:0,ft:klemm(liesMeter($('fuss').value)??20,5,500),szene:S.id};
     S.wirkungen[ich]=maus;zeichne();
   } else {
     const t=[...S.figuren].reverse().find(f=>x>=f.x&&y>=f.y&&x<f.x+f.groesse&&y<f.y+f.groesse);
@@ -534,6 +540,7 @@ cv.onpointerup=cv.onpointercancel=()=>{
   if(zug){const z=zug;zug=null;tu({art:'zieh',id:z.id,x:z.x,y:z.y,szene:z.szene});zeichne()}
   maus=null;
 };
+$('fuss').onchange=e=>{e.target.value=zahl(klemm(liesMeter(e.target.value)??20,5,500))};
 $('wirkWeg').onclick=()=>{if(S){delete S.wirkungen[ich];tu({art:'wirkung',w:null});alles()}};
 
 /* ---------- DM-Bedienung ---------- */
