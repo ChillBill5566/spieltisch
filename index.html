@@ -23,6 +23,7 @@ h3{margin:14px 0 6px;font-size:12px;text-transform:uppercase;color:var(--muted)}
 .figur.an{outline:1px solid var(--accent)}
 .punkt{width:12px;height:12px;border-radius:50%;flex:none}
 .klein{color:var(--muted);font-size:12px}
+.faehigkeit{flex-wrap:nowrap}.faehigkeit input:first-child{flex:1;min-width:0}
 summary{margin:14px 0 6px;font-size:12px;text-transform:uppercase;color:var(--muted);cursor:pointer}
 .spieler .dm,.dmonly-off{display:none!important}
 #vorbereitung{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px;background:#5a4317;border-bottom:2px solid var(--accent)}
@@ -149,8 +150,9 @@ const GEMEINSAM=['name','farbe','hp','max','rk','tempo','angriffe','groesse','be
 function angleichen(f){
   if(f.typ!=='held')return;
   for(const s of voll.szenen)for(const h of s.figuren)if(h!==f&&h.id===f.id){
+    const alt=h.groesse;
     for(const k of GEMEINSAM)h[k]=JSON.parse(JSON.stringify(f[k]??null));
-    h.x=klemm(h.x,0,s.w-h.groesse);h.y=klemm(h.y,0,s.h-h.groesse);
+    if(h.groesse!==alt){h.x=klemm(h.x,0,s.w-h.groesse);h.y=klemm(h.y,0,s.h-h.groesse);einruecken(s,h)}
   }
 }
 
@@ -160,8 +162,10 @@ function ausfuehren(a,von){
   // Bewegungen, die noch zur vorherigen Karte gehören, verwerfen
   if(von!=='dm'&&(a.art==='zieh'||a.art==='wirkung')&&a.szene!==s.id)return;
   const meins=von==='dm'||(f&&f.typ==='held'&&!f.versteckt&&f.besitzer===von);
-  if(a.art==='zieh'&&meins&&Number.isInteger(a.x)&&Number.isInteger(a.y)){f.x=klemm(a.x,0,s.w-f.groesse);f.y=klemm(a.y,0,s.h-f.groesse)}
+  if(a.art==='zieh'&&meins&&Number.isInteger(a.x)&&Number.isInteger(a.y)&&kann(s,f,a.x,a.y)){f.x=a.x;f.y=a.y}
   else if(a.art==='hp'&&meins&&Number.isFinite(a.hp))f.hp=klemm(Math.round(a.hp),0,f.max);
+  else if(a.art==='angriffe'&&meins&&Array.isArray(a.liste))
+    f.angriffe=a.liste.slice(0,40).filter(x=>x&&typeof x.name==='string'&&x.name.trim()).map(x=>({name:x.name.trim().slice(0,40),ft:klemm(Math.round(+x.ft)||5,5,1000)}));
   else if(a.art==='nimm'&&f&&f.typ==='held'&&!f.versteckt&&!f.besitzer)f.besitzer=von;
   else if(a.art==='wirkung'){
     const w=a.w;
@@ -169,7 +173,7 @@ function ausfuehren(a,von){
     else if(['kreis','kegel','linie','wuerfel'].includes(w.form)&&[w.x,w.y,w.r,w.ft].every(Number.isFinite))
       s.wirkungen[von]={form:w.form,x:w.x,y:w.y,r:w.r,ft:klemm(w.ft,5,500)};
   } else return;
-  if(f&&(a.art==='hp'||a.art==='nimm'))angleichen(f);
+  if(f&&(a.art==='hp'||a.art==='nimm'||a.art==='angriffe'))angleichen(f);
   geaendert();
 }
 const tu=a=>{if(DM)ausfuehren(a,'dm');else if(leitung&&leitung.open)leitung.send({t:'aktion',a:{szene:S.id,...a}})};
@@ -229,7 +233,7 @@ function bewegung(f){
   best.set(f.x+','+f.y+',0',0);
   while(q.length){
     q.sort((a,b)=>a[2]-b[2]);const [x,y,k,p]=q.shift();
-    for(let i=0;i<f.groesse;i++)for(let j=0;j<f.groesse;j++)reich.add((x+i)+','+(y+j));
+    if(!besetzt(S,f,x,y))for(let i=0;i<f.groesse;i++)for(let j=0;j<f.groesse;j++)reich.add((x+i)+','+(y+j));
     for(let dx=-1;dx<2;dx++)for(let dy=-1;dy<2;dy++){
       if(!dx&&!dy)continue;const nx=x+dx,ny=y+dy;
       if(!frei(nx,ny,f.groesse))continue;
@@ -297,7 +301,8 @@ function zeichne(){
     const a=f&&reichweite&&reichweite.art==='angriff'&&(f.angriffe||[])[reichweite.i];
     if(a){const p=(zug&&zug.id===f.id)?zug:f;kreis(p.x+f.groesse/2,p.y+f.groesse/2,radius(f,a),'rgba(230,80,70,.22)','#ff6b5e')}
   }
-  for(const t of S.figuren){
+  // die gezogene Figur zuletzt zeichnen, damit sie obenauf liegt
+  for(const t of [...S.figuren].sort((a,b)=>(zug?.id===a.id)-(zug?.id===b.id))){
     const p=(zug&&zug.id===t.id)?zug:t, r=t.groesse*Z/2, cx=p.x*Z+r, cy=p.y*Z+r;
     g.globalAlpha=t.versteckt?.45:1;
     g.beginPath();g.arc(cx,cy,r-3,0,7);g.fillStyle=t.farbe;g.fill();
@@ -305,6 +310,7 @@ function zeichne(){
     g.fillStyle='#fff';g.textAlign='center';g.textBaseline='middle';g.font='bold '+Math.round(r*.8)+'px system-ui';
     g.strokeStyle='#000';g.lineWidth=3;const nr=/\s(\d+)$/.exec(t.name), kurz=nr?t.name[0]+nr[1]:t.name.slice(0,2);g.strokeText(kurz,cx,cy);g.fillText(kurz,cx,cy);
     if(t.hp!==undefined&&t.max){g.fillStyle='#000';g.fillRect(p.x*Z+4,(p.y+t.groesse)*Z-7,t.groesse*Z-8,4);g.fillStyle=t.hp>t.max/2?'#5c5':t.hp>t.max/4?'#db3':'#d44';g.fillRect(p.x*Z+4,(p.y+t.groesse)*Z-7,(t.groesse*Z-8)*klemm(t.hp/t.max,0,1),4)}
+    if(p!==t&&!kann(S,t,p.x,p.y)){g.strokeStyle='#ff3b30';g.lineWidth=4;g.strokeRect(p.x*Z+2,p.y*Z+2,t.groesse*Z-4,t.groesse*Z-4)}
     g.globalAlpha=1;
   }
   if(lineal){g.strokeStyle='#ffd76a';g.lineWidth=3;g.beginPath();g.moveTo((lineal.x+.5)*Z,(lineal.y+.5)*Z);g.lineTo((lineal.bx+.5)*Z,(lineal.by+.5)*Z);g.stroke();
@@ -339,7 +345,8 @@ function alles(){
     el('span',{textContent:f.name+(f.versteckt?' (versteckt)':'')}),
     el('span',{className:'klein',textContent:f.hp!==undefined?f.hp+'/'+f.max+' TP':f.zustand||''}))));
   // Eingaben nicht überschreiben, während gerade getippt wird
-  if(!($('detail').contains(document.activeElement)&&document.activeElement.tagName==='INPUT'&&$('detail').dataset.id===auswahl))detail();
+  if(gedrueckt)spaeter(alles);   // sonst verschwindet der Knopf unter der Maus und der Klick geht verloren
+  else if(!($('detail').contains(document.activeElement)&&document.activeElement.tagName==='INPUT'&&$('detail').dataset.id===auswahl))detail();
   zeichne();
 }
 const ART={held:'Charakter',gegner:'Gegner',nsc:'NSC'};
@@ -352,21 +359,42 @@ const sortiert=typ=>voll.vorlagen.filter(v=>v.typ===typ).sort((a,b)=>a.name.loca
 // erster freier Name: "Goblin", "Goblin 2", … bzw. bei neuen Figuren "Gegner 1", "Gegner 2", …
 function freiName(sz,basis,abEins){const namen=new Set(sz.figuren.map(f=>f.name));if(!abEins&&!namen.has(basis))return basis;let n=abEins?1:2;while(namen.has(basis+' '+n))n++;return basis+' '+n}
 // erstes freies Feld, bevorzugt ab der angegebenen Zeile
-function platz(sz,gr,ab=0){
-  const wand=(x,y)=>{for(let i=0;i<gr;i++)for(let j=0;j<gr;j++)if(sz.gelaende[(x+i)+','+(y+j)]==='wand')return true;return false};
-  for(let k=0;k<sz.h;k++){const y=(ab+k)%sz.h;if(y+gr>sz.h)continue;
-    for(let x=0;x+gr<=sz.w;x++)if(!wand(x,y)&&!sz.figuren.some(f=>x<f.x+f.groesse&&x+gr>f.x&&y<f.y+f.groesse&&y+gr>f.y))return{x,y}}
-  return{x:0,y:0};
+// Darf die Figur dort stehen? Innerhalb der Karte, nicht auf einer Wand, nicht auf einer anderen Figur
+const besetzt=(sz,f,x,y)=>sz.figuren.some(o=>o.id!==f.id&&x<o.x+o.groesse&&x+f.groesse>o.x&&y<o.y+o.groesse&&y+f.groesse>o.y);
+function kann(sz,f,x,y){
+  if(x<0||y<0||x+f.groesse>sz.w||y+f.groesse>sz.h)return false;
+  for(let i=0;i<f.groesse;i++)for(let j=0;j<f.groesse;j++)if(sz.gelaende[(x+i)+','+(y+j)]==='wand')return false;
+  return !besetzt(sz,f,x,y);
 }
+// erstes freies Feld, bevorzugt ab der angegebenen Zeile; null, wenn die Karte voll ist
+function platz(sz,gr,ab=0){
+  for(let k=0;k<sz.h;k++){const y=(ab+k)%sz.h;for(let x=0;x<sz.w;x++)if(kann(sz,{id:null,groesse:gr},x,y))return{x,y}}
+  return null;
+}
+// Steht die Figur ungültig (z. B. nach Verkleinern der Karte), auf das nächste freie Feld rücken
+function einruecken(sz,f){
+  if(kann(sz,f,f.x,f.y))return true;
+  let best=null,d=Infinity;
+  for(let x=0;x<sz.w;x++)for(let y=0;y<sz.h;y++){const e=Math.hypot(x-f.x,y-f.y);if(e<d&&kann(sz,f,x,y)){best={x,y};d=e}}
+  if(best)Object.assign(f,best);
+  return !!best;
+}
+// nach Änderungen an der Kartengröße: nur Figuren versetzen, die nicht mehr hineinpassen
+function hineinschieben(sz){
+  for(const f of sz.figuren){const x=klemm(f.x,0,sz.w-f.groesse),y=klemm(f.y,0,sz.h-f.groesse);if(x!==f.x||y!==f.y){f.x=x;f.y=y;einruecken(sz,f)}}
+}
+const VOLL='Auf der Karte ist kein passendes freies Feld.';
 function neueFigur(typ,vorlageId){
   const sz=aktuell(), v=voll.vorlagen.find(x=>x.id===vorlageId&&x.typ===typ), ab={held:1,gegner:4,nsc:7}[typ];
   // Charakter-Vorlage: gibt es diese Person schon auf einer anderen Karte, kommt sie mit ihrem Stand herüber
   const da=v&&typ==='held'&&voll.szenen.flatMap(x=>x.figuren).find(f=>f.typ==='held'&&f.vorlage===v.id&&!sz.figuren.some(h=>h.id===f.id));
+  const frei_=platz(sz,da?da.groesse:v?v.groesse:STANDARD.groesse,ab);
+  if(!frei_)return alert(VOLL);
   let f;
-  if(da)f={...kopie(da),...platz(sz,da.groesse,ab)};
+  if(da)f={...kopie(da),...frei_};
   else{
     const w=werte(v||{...STANDARD,farbe:FARBE[typ]});
-    f={id:zufall(),typ,name:v?freiName(sz,v.name):freiName(sz,ART[typ]==='Charakter'?'Held':ART[typ],true),...w,hp:w.max,...platz(sz,w.groesse,ab),besitzer:null,versteckt:typ==='gegner',vorlage:v?v.id:null};
+    f={id:zufall(),typ,name:v?freiName(sz,v.name):freiName(sz,ART[typ]==='Charakter'?'Held':ART[typ],true),...w,hp:w.max,...frei_,besitzer:null,versteckt:typ==='gegner',vorlage:v?v.id:null};
   }
   sz.figuren.push(f);auswahl=f.id;reichweite=null;geaendert();
 }
@@ -379,6 +407,32 @@ function alsVorlage(f){
   if(f.typ==='held'){f.vorlage=v.id;angleichen(f)}
   geaendert();status('Vorlage gespeichert: '+n);
 }
+// Neu aufbauen erst, wenn die Maustaste losgelassen ist, damit kein Klick verloren geht
+let gedrueckt=false;
+document.addEventListener('pointerdown',e=>gedrueckt=!!e.target.closest?.('#detail button,#vform button'),true);
+for(const t of ['pointerup','pointercancel'])document.addEventListener(t,()=>gedrueckt=false,true);
+const spaeter=fn=>{if(gedrueckt)document.addEventListener('pointerup',()=>setTimeout(fn),{once:true,capture:true});else setTimeout(fn)};
+function faehigkeiten(o){
+  const vorlage=DM&&voll.vorlagen.includes(o), ziel=()=>vorlage?o:figur(o.id), box=$(vorlage?'vform':'detail');
+  const speichere=liste=>{
+    const z=ziel();if(!z)return;
+    z.angriffe=liste;                                   // sofort merken, damit die nächste Eingabe darauf aufbaut
+    if(!DM)tu({art:'angriffe',id:z.id,liste});else if(!vorlage)angleichen(z);
+    spaeter(()=>{const akt=document.activeElement,merk=box.contains(akt)?akt.dataset.feld:null;
+      if(merk)akt.blur();DM?geaendert():alles();if(merk)box.querySelector('[data-feld="'+merk+'"]')?.focus()});
+  };
+  const aendere=(i,k,w)=>speichere(ziel().angriffe.map((a,j)=>j===i?{...a,[k]:w}:a));
+  return el('div',{},
+    ...o.angriffe.map((a,i)=>el('div',{className:'zeile faehigkeit'},
+      el('input',{value:a.name,maxLength:40,'data-feld':'an'+i,'aria-label':'Name der Fähigkeit',onchange:e=>{const n=e.target.value.trim();if(n)aendere(i,'name',n);else e.target.value=ziel().angriffe[i].name}}),
+      el('input',{type:'number',value:a.ft,min:5,step:5,'data-feld':'af'+i,'aria-label':'Reichweite in Fuß',onchange:e=>{const w=klemm(Math.round(+e.target.value)||5,5,1000);e.target.value=w;aendere(i,'ft',w)}}),
+      el('span',{className:'klein',textContent:'Fuß'}),
+      el('button',{textContent:'✕',title:'Entfernen',onclick:()=>{reichweite=null;speichere(ziel().angriffe.filter((x,j)=>j!==i))}}))),
+    el('button',{textContent:'+ Fähigkeit',onclick:()=>{const n=ziel().angriffe.length;if(n>=40)return;
+      speichere([...ziel().angriffe,{name:'Neue Fähigkeit',ft:5}]);
+      spaeter(()=>{const feld=box.querySelector('[data-feld="an'+n+'"]');feld?.focus();feld?.select()})}}));
+}
+
 // Eingabefelder für die Werte, gemeinsam für Figuren und Vorlagen
 function werteFelder(o,setzeSofort){
   // Erst speichern, wenn der Cursor im nächsten Feld angekommen ist, und ihn nach dem Neuaufbau dorthin zurücksetzen
@@ -389,8 +443,7 @@ function werteFelder(o,setzeSofort){
     el('input',{type:typ,value:o[k],'data-feld':k,onchange:e=>{if(k==='name'&&!e.target.value.trim()){e.target.value=o.name;return}setze(k,typ==='number'?klemm(Math.round(+e.target.value||0),min,max):e.target.value.trim())}}));
   return [feld('Name','name','text'),feld('Farbe','farbe','color'),feld('Max. TP','max','number',1,9999),feld('RK','rk','number',0,40),
     feld('Bewegung (Fuß)','tempo','number',0,200),feld('Größe in Feldern','groesse','number',1,4),
-    el('div',{className:'zeile'},el('span',{className:'klein',textContent:'Angriffe: Name:Fuß, mit Komma getrennt'}),
-      el('input',{value:o.angriffe.map(a=>a.name+':'+a.ft).join(', '),style:'width:100%','data-feld':'angriffe',onchange:e=>setze('angriffe',e.target.value.split(',').map(t=>{const [n,ft]=t.split(':');return{name:(n||'').trim(),ft:parseInt(ft)||5}}).filter(a=>a.name))}))];
+    el('h3',{textContent:'Fähigkeiten und Zauber'}),faehigkeiten(o)];
 }
 let vorlageOffen=null;
 function vorlagenAnzeigen(){
@@ -406,6 +459,7 @@ function vorlagenAnzeigen(){
     el('span',{className:'punkt',style:'background:'+(/^#[0-9a-f]{6}$/i.test(v.farbe)?v.farbe:'#888')}),
     el('span',{textContent:v.name}),el('span',{className:'klein',textContent:ART[v.typ]}))));
   const box=$('vform'), v=voll.vorlagen.find(x=>x.id===vorlageOffen);
+  if(gedrueckt)return;
   if(v&&box.dataset.id===v.id&&box.contains(document.activeElement)&&document.activeElement.tagName==='INPUT')return;
   box.replaceChildren();box.dataset.id=v?v.id:'';
   if(!v)return;
@@ -418,7 +472,9 @@ function detail(){
   const box=$('detail'), f=figur(auswahl);box.replaceChildren();box.dataset.id=auswahl||'';
   if(!f)return;
   const meins=DM||(f.typ==='held'&&f.besitzer===ich);
-  const setze=(k,v)=>{f[k]=v;if(k==='max')f.hp=Math.min(f.hp,v);angleichen(f);geaendert()};
+  const setze=(k,v)=>{const vorher=[f.groesse,f.x,f.y];f[k]=v;if(k==='max')f.hp=Math.min(f.hp,v);
+    if(k==='groesse'&&!einruecken(aktuell(),f)){[f.groesse,f.x,f.y]=vorher;alert(VOLL)}
+    angleichen(f);geaendert()};
   box.append(el('h3',{textContent:f.name}));
   if(!DM&&f.typ==='held'&&!f.besitzer)box.append(el('button',{textContent:'Das ist mein Charakter',onclick:()=>tu({art:'nimm',id:f.id})}));
   if(f.hp!==undefined&&meins){
@@ -431,11 +487,14 @@ function detail(){
   if(f.angriffe)box.append(el('div',{className:'zeile'},rw('Bewegung '+f.tempo+' ft',{art:'bewegung'}),
     ...f.angriffe.map((a,i)=>rw(a.name+' '+a.ft+' ft',{art:'angriff',i})),
     el('button',{textContent:'Ausblenden',onclick:()=>{reichweite=null;alles()}})));
-  if(!DM)return;
+  if(!DM){
+    if(meins)box.append(el('h3',{textContent:'Meine Fähigkeiten und Zauber'}),faehigkeiten(f));
+    return;
+  }
   box.append(...werteFelder(f,setze),
     el('div',{className:'zeile'},
       el('button',{textContent:f.versteckt?'Für Spieler zeigen':'Vor Spielern verstecken',onclick:()=>setze('versteckt',!f.versteckt)}),
-      el('button',{textContent:'Kopieren',onclick:()=>{const sz=aktuell();sz.figuren.push({...kopie(f),id:zufall(),name:freiName(sz,stamm(f.name)),...platz(sz,f.groesse,f.y),besitzer:null,vorlage:f.typ==='held'?null:f.vorlage});geaendert()}}),
+      el('button',{textContent:'Kopieren',onclick:()=>{const sz=aktuell(),ort=platz(sz,f.groesse,f.y);if(!ort)return alert(VOLL);sz.figuren.push({...kopie(f),id:zufall(),name:freiName(sz,stamm(f.name)),...ort,besitzer:null,vorlage:f.typ==='held'?null:f.vorlage});geaendert()}}),
       el('button',{textContent:'Als Vorlage speichern',onclick:()=>alsVorlage(f)}),
       f.besitzer?el('button',{textContent:'Spieler lösen',onclick:()=>setze('besitzer',null)}):null,
       el('button',{textContent:'Entfernen',onclick:()=>{const s=aktuell();s.figuren=s.figuren.filter(x=>x!==f);auswahl=null;geaendert()}})));
@@ -445,7 +504,7 @@ function detail(){
 const punkt=e=>{const r=cv.getBoundingClientRect();return{px:(e.clientX-r.left)/Z,py:(e.clientY-r.top)/Z}};
 const istSchablone=()=>['kreis','kegel','linie','wuerfel'].includes(werkzeug);
 const malt=()=>DM&&['wand','wasser','schwer','radieren'].includes(werkzeug);
-function male(x,y){if(x<0||y<0||x>=S.w||y>=S.h)return;const k=x+','+y;if(werkzeug==='radieren')delete S.gelaende[k];else S.gelaende[k]=werkzeug;zeichne()}
+function male(x,y){if(x<0||y<0||x>=S.w||y>=S.h)return;const k=x+','+y;if(werkzeug==='wand'&&S.figuren.some(f=>x>=f.x&&y>=f.y&&x<f.x+f.groesse&&y<f.y+f.groesse))return;if(werkzeug==='radieren')delete S.gelaende[k];else S.gelaende[k]=werkzeug;zeichne()}
 cv.onpointerdown=e=>{
   if(!S)return;cv.setPointerCapture(e.pointerId);
   const {px,py}=punkt(e), x=Math.floor(px), y=Math.floor(py);
@@ -482,9 +541,8 @@ function dmStart(){
   const wechsle=id=>{voll.bearbeiten=id;auswahl=null;reichweite=null;lineal=null;geaendert()};
   $('szene').onchange=e=>wechsle(e.target.value);
   $('zurueck').onclick=()=>wechsle(live().id);
-  // erstes freies, begehbares Feld auf der bearbeiteten Karte
-  const platz=(sz,gr)=>{for(let y=0;y<sz.h;y++)for(let x=0;x<sz.w;x++)if(frei(x,y,gr)&&!sz.figuren.some(f=>x<f.x+f.groesse&&x+gr>f.x&&y<f.y+f.groesse&&y+gr>f.y))return{x,y};return{x:0,y:0}};
-  const hole=(sz,helden)=>{for(const h of helden)sz.figuren.push({...JSON.parse(JSON.stringify(h)),...platz(sz,h.groesse)})};
+  const hole=(sz,helden)=>{const ohne=[];for(const h of helden){const ort=platz(sz,h.groesse);if(ort)sz.figuren.push({...kopie(h),...ort});else ohne.push(h.name)}
+    if(ohne.length)alert(VOLL+' Nicht mitgenommen: '+ohne.join(', '))};
   $('freigeben').onclick=()=>{const alt=live(),neu=aktuell();if(alt===neu)return;
     const helden=alt.figuren.filter(f=>f.typ==='held');
     const fehlen=helden.filter(h=>!neu.figuren.some(f=>f.id===h.id));
@@ -506,13 +564,13 @@ function dmStart(){
     const v={id:zufall(),typ,name:'Neue Vorlage',...werte({...STANDARD,farbe:FARBE[typ]})};
     voll.vorlagen.push(v);vorlageOffen=v.id;geaendert()});
   const groesse=()=>{const s=aktuell();s.w=klemm(Math.round(+$('gw').value)||24,5,80);s.h=klemm(Math.round(+$('gh').value)||18,5,80);
-    for(const f of s.figuren){f.x=klemm(f.x,0,s.w-f.groesse);f.y=klemm(f.y,0,s.h-f.groesse)}geaendert()};
+    hineinschieben(s);geaendert()};
   $('gw').onchange=$('gh').onchange=groesse;
   $('bild').onchange=e=>{const d=e.target.files[0];if(!d)return;const url=URL.createObjectURL(d),img=new Image();
     img.onload=()=>{const k=Math.min(1,2000/Math.max(img.width,img.height)),c=el('canvas',{width:Math.round(img.width*k),height:Math.round(img.height*k)});
       c.getContext('2d').drawImage(img,0,0,c.width,c.height);URL.revokeObjectURL(url);
       const id=zufall();setzeBild(id,c.toDataURL('image/jpeg',.82));const s=aktuell();s.bild=id;s.h=klemm(Math.round(s.w*c.height/c.width),5,80);
-      for(const f of s.figuren)f.y=klemm(f.y,0,s.h-f.groesse);geaendert()};
+      hineinschieben(s);geaendert()};
     img.onerror=()=>alert('Das Bild konnte nicht gelesen werden.');img.src=url;e.target.value=''};
   $('bildWeg').onclick=()=>{aktuell().bild=null;geaendert()};
   $('kreise').onchange=e=>{voll.kreise=e.target.checked;geaendert()};
